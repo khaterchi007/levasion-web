@@ -1,0 +1,339 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, euros, type Category, type MenuItem, type Order, type OrderStatus } from './api';
+import { load, readTable, save } from './storage';
+
+type Cart = Record<string, { qty: number; note: string }>;
+type PlacedOrder = { id: string; token: string; createdAt: string };
+type View = 'menu' | 'cart' | 'orders';
+
+const STATUS_LABEL: Record<OrderStatus, string> = {
+  new: 'Reçue — un serveur arrive',
+  preparing: 'En préparation',
+  served: 'Servie',
+  cancelled: 'Annulée',
+};
+
+export default function App() {
+  const tableInfo = useMemo(readTable, []);
+  const table = tableInfo?.table ?? null;
+  const cartKey = `cart:${table}`;
+  const ordersKey = `orders:${table}`;
+
+  const [categories, setCategories] = useState<Category[] | null>(null);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [tableValid, setTableValid] = useState<boolean | null>(null);
+  const [cart, setCart] = useState<Cart>(() => load(cartKey, {}));
+  const [placed, setPlaced] = useState<PlacedOrder[]>(() => load(ordersKey, []));
+  const [view, setView] = useState<View>('menu');
+  const [activeCat, setActiveCat] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.menu().then(setCategories, (e: Error) => setMenuError(e.message));
+    if (tableInfo) api.checkTable(tableInfo.table, tableInfo.key).then(setTableValid, () => setTableValid(false));
+  }, [tableInfo]);
+
+  useEffect(() => save(cartKey, cart), [cart, cartKey]);
+  useEffect(() => save(ordersKey, placed), [placed, ordersKey]);
+
+  const items = useMemo(() => new Map(categories?.flatMap((c) => c.items.map((i) => [i.id, i] as const))), [categories]);
+
+  // Retire du panier les articles qui ne sont plus au menu
+  useEffect(() => {
+    if (!categories) return;
+    setCart((c) => Object.fromEntries(Object.entries(c).filter(([id]) => items.has(id))));
+  }, [categories, items]);
+
+  const canOrder = table !== null && tableValid === true;
+  const count = Object.values(cart).reduce((s, l) => s + l.qty, 0);
+  const total = Object.entries(cart).reduce((s, [id, l]) => s + (items.get(id)?.priceCents ?? 0) * l.qty, 0);
+
+  const setQty = (id: string, qty: number) =>
+    setCart((c) => {
+      const next = { ...c };
+      if (qty <= 0) delete next[id];
+      else next[id] = { qty: Math.min(qty, 20), note: c[id]?.note ?? '' };
+      return next;
+    });
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="brand">
+          <span className="brand-name">L'Évasion</span>
+          <span className="brand-sub">bar à chicha</span>
+        </div>
+        {table !== null && <span className={`table-chip ${tableValid === false ? 'bad' : ''}`}>Table {table}</span>}
+      </header>
+
+      {tableValid === false && (
+        <p className="banner warn">Ce QR code n'est pas valide. Rescannez celui posé sur votre table ou appelez un serveur.</p>
+      )}
+      {table === null && <p className="banner">Scannez le QR code de votre table pour commander depuis votre téléphone.</p>}
+      {placed.length > 0 && view === 'menu' && (
+        <button className="banner link" onClick={() => setView('orders')}>
+          Suivre mes commandes ({placed.length}) →
+        </button>
+      )}
+
+      {view === 'menu' && (
+        <MenuView
+          categories={categories}
+          error={menuError}
+          cart={cart}
+          canOrder={canOrder}
+          activeCat={activeCat}
+          setActiveCat={setActiveCat}
+          setQty={setQty}
+        />
+      )}
+
+      {view === 'cart' && tableInfo && (
+        <CartView
+          cart={cart}
+          items={items}
+          total={total}
+          setQty={setQty}
+          setNote={(id, note) => setCart((c) => ({ ...c, [id]: { ...c[id], note } }))}
+          onBack={() => setView('menu')}
+          onPlaced={(o) => {
+            setPlaced((p) => [o, ...p].slice(0, 10));
+            setCart({});
+            setView('orders');
+          }}
+          table={tableInfo.table}
+          tableKey={tableInfo.key}
+        />
+      )}
+
+      {view === 'orders' && <OrdersView placed={placed} onBack={() => setView('menu')} />}
+
+      {view === 'menu' && canOrder && count > 0 && (
+        <button className="cart-bar" onClick={() => setView('cart')}>
+          <span className="cart-count">{count}</span>
+          <span>Voir ma commande</span>
+          <span className="cart-total">{euros(total)}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MenuView(props: {
+  categories: Category[] | null;
+  error: string | null;
+  cart: Cart;
+  canOrder: boolean;
+  activeCat: string | null;
+  setActiveCat: (id: string) => void;
+  setQty: (id: string, qty: number) => void;
+}) {
+  const { categories, error, cart, canOrder, setQty } = props;
+  const sections = useRef<Record<string, HTMLElement | null>>({});
+
+  if (error) return <p className="empty">Impossible de charger le menu : {error}</p>;
+  if (!categories) return <p className="empty">Chargement du menu…</p>;
+
+  const goTo = (id: string) => {
+    props.setActiveCat(id);
+    sections.current[id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  return (
+    <>
+      <nav className="cats">
+        {categories.map((c) => (
+          <button key={c.id} className={props.activeCat === c.id ? 'on' : ''} onClick={() => goTo(c.id)}>
+            {c.name}
+          </button>
+        ))}
+      </nav>
+      <main className="menu">
+        {categories.map((c) => (
+          <section key={c.id} ref={(el) => void (sections.current[c.id] = el)} className="cat">
+            <h2>{c.name}</h2>
+            {c.items.length === 0 && <p className="muted">Rien de disponible pour le moment.</p>}
+            {c.items.map((item) => (
+              <ItemRow key={item.id} item={item} qty={cart[item.id]?.qty ?? 0} canOrder={canOrder} setQty={setQty} />
+            ))}
+          </section>
+        ))}
+        <p className="muted foot">Prix TTC. Le règlement se fait auprès de votre serveur.</p>
+      </main>
+    </>
+  );
+}
+
+function ItemRow({
+  item,
+  qty,
+  canOrder,
+  setQty,
+}: {
+  item: MenuItem;
+  qty: number;
+  canOrder: boolean;
+  setQty: (id: string, qty: number) => void;
+}) {
+  return (
+    <article className={`item ${qty ? 'in-cart' : ''}`}>
+      <div className="item-main">
+        <h3>{item.name}</h3>
+        {item.description && <p>{item.description}</p>}
+        <span className="price">{euros(item.priceCents)}</span>
+      </div>
+      {canOrder &&
+        (qty === 0 ? (
+          <button className="add" aria-label={`Ajouter ${item.name}`} onClick={() => setQty(item.id, 1)}>
+            +
+          </button>
+        ) : (
+          <Stepper qty={qty} onChange={(q) => setQty(item.id, q)} label={item.name} />
+        ))}
+    </article>
+  );
+}
+
+function Stepper({ qty, onChange, label }: { qty: number; onChange: (q: number) => void; label: string }) {
+  return (
+    <div className="stepper">
+      <button aria-label={`Retirer un ${label}`} onClick={() => onChange(qty - 1)}>
+        −
+      </button>
+      <span>{qty}</span>
+      <button aria-label={`Ajouter un ${label}`} onClick={() => onChange(qty + 1)}>
+        +
+      </button>
+    </div>
+  );
+}
+
+function CartView(props: {
+  cart: Cart;
+  items: Map<string, MenuItem>;
+  total: number;
+  table: number;
+  tableKey: string;
+  setQty: (id: string, qty: number) => void;
+  setNote: (id: string, note: string) => void;
+  onBack: () => void;
+  onPlaced: (o: PlacedOrder) => void;
+}) {
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const entries = Object.entries(props.cart).filter(([id]) => props.items.has(id));
+
+  const submit = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const r = await api.placeOrder({
+        table: props.table,
+        key: props.tableKey,
+        note: note.trim() || undefined,
+        lines: entries.map(([itemId, l]) => ({ itemId, qty: l.qty, note: l.note.trim() || undefined })),
+      });
+      props.onPlaced({ id: r.id, token: r.token, createdAt: new Date().toISOString() });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <main className="panel">
+      <button className="back" onClick={props.onBack}>
+        ← Retour au menu
+      </button>
+      <h2>Ma commande — Table {props.table}</h2>
+      {entries.length === 0 && <p className="muted">Votre commande est vide.</p>}
+      {entries.map(([id, l]) => {
+        const item = props.items.get(id)!;
+        return (
+          <div key={id} className="line">
+            <div className="line-head">
+              <strong>{item.name}</strong>
+              <span>{euros(item.priceCents * l.qty)}</span>
+            </div>
+            <div className="line-tools">
+              <Stepper qty={l.qty} onChange={(q) => props.setQty(id, q)} label={item.name} />
+              <input
+                placeholder="Précision (parfum, glaçons…)"
+                maxLength={200}
+                value={l.note}
+                onChange={(e) => props.setNote(id, e.target.value)}
+              />
+            </div>
+          </div>
+        );
+      })}
+      {entries.length > 0 && (
+        <>
+          <textarea placeholder="Un mot pour le serveur ?" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="total">
+            <span>Total</span>
+            <strong>{euros(props.total)}</strong>
+          </div>
+          {error && <p className="banner warn">{error}</p>}
+          <button className="primary" disabled={sending} onClick={submit}>
+            {sending ? 'Envoi…' : 'Envoyer la commande'}
+          </button>
+          <p className="muted center">Un serveur vous l'apportera. Paiement auprès du serveur.</p>
+        </>
+      )}
+    </main>
+  );
+}
+
+function OrdersView({ placed, onBack }: { placed: PlacedOrder[]; onBack: () => void }) {
+  const [orders, setOrders] = useState<Record<string, Order>>({});
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () =>
+      placed.forEach((p) =>
+        api.order(p.id, p.token).then(
+          (o) => alive && setOrders((s) => ({ ...s, [p.id]: o })),
+          () => {},
+        ),
+      );
+    refresh();
+    const t = setInterval(refresh, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [placed]);
+
+  return (
+    <main className="panel">
+      <button className="back" onClick={onBack}>
+        ← Retour au menu
+      </button>
+      <h2>Mes commandes</h2>
+      {placed.map((p) => {
+        const o = orders[p.id];
+        return (
+          <div key={p.id} className={`order ${o?.status ?? ''}`}>
+            <div className="line-head">
+              <span>{new Date(p.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+              <span className="status">{o ? STATUS_LABEL[o.status] : '…'}</span>
+            </div>
+            {o && (
+              <ul>
+                {o.lines.map((l, i) => (
+                  <li key={i}>
+                    {l.qty} × {l.name}
+                    {l.note && <em> — {l.note}</em>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {o && <div className="muted">Total {euros(o.totalCents)}</div>}
+          </div>
+        );
+      })}
+    </main>
+  );
+}
