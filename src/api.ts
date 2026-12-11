@@ -7,7 +7,7 @@ export type MenuItem = {
   available: boolean;
 };
 export type Category = { id: string; name: string; items: MenuItem[] };
-export type OrderStatus = 'new' | 'preparing' | 'served' | 'cancelled';
+export type OrderStatus = 'new' | 'accepted' | 'served' | 'paid' | 'cancelled';
 export type OrderLine = { itemId: string; name: string; unitPriceCents: number; qty: number; note: string };
 export type Order = {
   id: string;
@@ -19,8 +19,28 @@ export type Order = {
   lines: OrderLine[];
 };
 
-// Même domaine par défaut (Caddy route /api vers l'API). Surchargable au build : VITE_API_URL.
-const BASE = import.meta.env.VITE_API_URL ?? '';
+declare global {
+  interface Window {
+    __LEVASION_CONFIG__?: { apiUrl?: string };
+  }
+}
+
+/**
+ * Adresse de l'API, par ordre de priorité :
+ *  1. config.js (API_URL du conteneur, lu au démarrage — aucune reconstruction d'image) ;
+ *  2. VITE_API_URL (au build ou en dev) ;
+ *  3. vide = même domaine : /api routé par le reverse proxy (Caddy) ou par le proxy Vite en dev.
+ */
+const BASE = (window.__LEVASION_CONFIG__?.apiUrl || import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, {
@@ -28,7 +48,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'content-type': 'application/json', ...init?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `Erreur ${res.status}`);
+  if (!res.ok) throw new ApiError(body.error ?? `Erreur ${res.status}`, res.status);
   return body as T;
 }
 

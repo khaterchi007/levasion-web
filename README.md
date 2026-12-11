@@ -25,8 +25,18 @@ npm run dev          # http://localhost:5173/t/1  (l'API locale doit tourner sur
 npm run build
 ```
 
-`/api` est proxifié vers `localhost:3000` en dev ; en production Caddy route `/api` et `/socket.io` vers l'API
-sur le même domaine (pas de CORS). Pour une API sur un autre domaine : `VITE_API_URL=https://api.exemple.com npm run build`.
+## Adresse de l'API
+
+Par ordre de priorité :
+
+1. **`API_URL` du conteneur** (lue au démarrage, écrite dans `/config.js`) — aucune reconstruction d'image :
+   `docker run -e API_URL=https://api.levasion-bar.com ghcr.io/<owner>/levasion-web`
+2. **`VITE_API_URL`** au build ou en dev (`VITE_API_URL=http://localhost:3000 npm run dev`)
+3. **Vide (défaut)** : même domaine, `/api` est routé par Caddy en production, par le proxy Vite en dev.
+
+L'URL est appelée **par le navigateur du client** : elle doit être joignable depuis internet
+(pas un nom interne Docker comme `http://api:3000`). Si elle est sur un autre domaine que le site,
+ajoutez l'origine du site dans `CORS_ORIGINS` côté API.
 
 ## Image Docker
 

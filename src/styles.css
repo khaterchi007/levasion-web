@@ -125,6 +125,7 @@ textarea { width: 100%; min-height: 70px; resize: vertical; margin-top: 6px; }
 .order li { margin: 3px 0; }
 .order em { color: var(--muted); }
 .status { font-weight: 700; color: var(--accent); }
+.order.accepted .status { color: var(--accent); }
 .order.served .status { color: var(--ok); }
 .order.cancelled .status { color: var(--warn); }
 

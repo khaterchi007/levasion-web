@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, euros, type Category, type MenuItem, type Order, type OrderStatus } from './api';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { api, ApiError, euros, type Category, type MenuItem, type Order, type OrderStatus } from './api';
 import { load, readTable, save } from './storage';
 
 type Cart = Record<string, { qty: number; note: string }>;
 type PlacedOrder = { id: string; token: string; createdAt: string };
 type View = 'menu' | 'cart' | 'orders';
 
+// « paid » n'est jamais affiché : une commande payée disparaît de la liste du client
 const STATUS_LABEL: Record<OrderStatus, string> = {
-  new: 'Reçue — un serveur arrive',
-  preparing: 'En préparation',
+  new: 'Envoyée — en attente du serveur',
+  accepted: 'Acceptée — en préparation',
   served: 'Servie',
+  paid: 'Payée',
   cancelled: 'Annulée',
 };
 
@@ -34,6 +36,7 @@ export default function App() {
 
   useEffect(() => save(cartKey, cart), [cart, cartKey]);
   useEffect(() => save(ordersKey, placed), [placed, ordersKey]);
+  const orders = useTrackedOrders(placed, setPlaced, view === 'orders');
 
   const items = useMemo(() => new Map(categories?.flatMap((c) => c.items.map((i) => [i.id, i] as const))), [categories]);
 
@@ -105,7 +108,7 @@ export default function App() {
         />
       )}
 
-      {view === 'orders' && <OrdersView placed={placed} onBack={() => setView('menu')} />}
+      {view === 'orders' && <OrdersView placed={placed} orders={orders} onBack={() => setView('menu')} />}
 
       {view === 'menu' && canOrder && count > 0 && (
         <button className="cart-bar" onClick={() => setView('cart')}>
@@ -286,32 +289,62 @@ function CartView(props: {
   );
 }
 
-function OrdersView({ placed, onBack }: { placed: PlacedOrder[]; onBack: () => void }) {
+/**
+ * Suit l'état des commandes passées depuis ce téléphone (toutes les 5 s sur l'écran de suivi, 20 s sinon).
+ * Une commande payée (ou inconnue) renvoie 404 : elle est retirée de la liste — fin de la visite,
+ * la table peut accueillir un autre client.
+ */
+function useTrackedOrders(
+  placed: PlacedOrder[],
+  setPlaced: Dispatch<SetStateAction<PlacedOrder[]>>,
+  fast: boolean,
+) {
   const [orders, setOrders] = useState<Record<string, Order>>({});
 
   useEffect(() => {
+    if (placed.length === 0) return;
     let alive = true;
     const refresh = () =>
       placed.forEach((p) =>
         api.order(p.id, p.token).then(
-          (o) => alive && setOrders((s) => ({ ...s, [p.id]: o })),
-          () => {},
+          (o) => {
+            if (!alive) return;
+            if (o.status === 'paid') setPlaced((list) => list.filter((x) => x.id !== p.id));
+            else setOrders((s) => ({ ...s, [p.id]: o }));
+          },
+          (e) => {
+            if (alive && e instanceof ApiError && e.status === 404)
+              setPlaced((list) => list.filter((x) => x.id !== p.id));
+          },
         ),
       );
     refresh();
-    const t = setInterval(refresh, 5000);
+    const t = setInterval(refresh, fast ? 5000 : 20000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [placed]);
+  }, [placed, setPlaced, fast]);
 
+  return orders;
+}
+
+function OrdersView({
+  placed,
+  orders,
+  onBack,
+}: {
+  placed: PlacedOrder[];
+  orders: Record<string, Order>;
+  onBack: () => void;
+}) {
   return (
     <main className="panel">
       <button className="back" onClick={onBack}>
         ← Retour au menu
       </button>
       <h2>Mes commandes</h2>
+      {placed.length === 0 && <p className="empty">Aucune commande en cours. Merci de votre visite !</p>}
       {placed.map((p) => {
         const o = orders[p.id];
         return (
