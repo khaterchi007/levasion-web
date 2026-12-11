@@ -15,9 +15,88 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
   cancelled: 'Annulée',
 };
 
+type TableInfo = { table: number; key: string };
+
+/**
+ * Trois entrées :
+ *  - /t/<n>?k=<clé>  (QR code de la table) → menu + commande ;
+ *  - /menu           → menu consultable sans commande (depuis chez soi) ;
+ *  - /                → page d'accueil (logo, présentation, lien vers le menu).
+ * Les commandes sont réservées au QR code : l'API refuse toute commande sans clé de table valide.
+ */
 export default function App() {
   const tableInfo = useMemo(readTable, []);
-  const table = tableInfo?.table ?? null;
+  if (tableInfo) return <OrderApp tableInfo={tableInfo} />;
+  return /^\/menu\/?$/.test(window.location.pathname) ? <BrowseMenu /> : <Home />;
+}
+
+const LOGO = '/logo.svg'; // à remplacer par le logo du bar (public/)
+
+function Brand() {
+  return (
+    <a className="brand" href="/">
+      <span className="brand-name">L'Évasion</span>
+      <span className="brand-sub">bar à chicha</span>
+    </a>
+  );
+}
+
+function Home() {
+  useEffect(() => {
+    document.title = "L'Évasion — Bar à chicha";
+  }, []);
+  return (
+    <div className="home">
+      <img className="home-logo" src={LOGO} alt="" />
+      <h1 className="brand-name home-name">L'Évasion</h1>
+      <p className="brand-sub">bar à chicha</p>
+
+      {/* Contenu de l'ancienne page d'accueil à intégrer ici (présentation, horaires, adresse, réseaux…) */}
+      <section className="home-content" />
+
+      <a className="primary home-cta" href="/menu">
+        Voir le menu
+      </a>
+    </div>
+  );
+}
+
+/** Menu à jour (même API que la commande), sans boutons + ni panier. */
+function BrowseMenu() {
+  const [categories, setCategories] = useState<Category[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [activeCat, setActiveCat] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.menu().then(setCategories, (e: Error) => setError(e.message));
+  }, []);
+
+  return (
+    <div className="app">
+      <header className="top">
+        <Brand />
+      </header>
+      <p className="banner">Pour commander, scannez le QR code posé sur votre table.</p>
+      <MenuView
+        categories={categories}
+        error={error}
+        cart={{}}
+        canOrder={false}
+        activeCat={activeCat}
+        setActiveCat={setActiveCat}
+        setQty={() => {}}
+      />
+      <p className="foot">
+        <a className="back" href="/">
+          ← Accueil
+        </a>
+      </p>
+    </div>
+  );
+}
+
+function OrderApp({ tableInfo }: { tableInfo: TableInfo }) {
+  const table = tableInfo.table;
   const cartKey = `cart:${table}`;
   const ordersKey = `orders:${table}`;
 
@@ -31,7 +110,7 @@ export default function App() {
 
   useEffect(() => {
     api.menu().then(setCategories, (e: Error) => setMenuError(e.message));
-    if (tableInfo) api.checkTable(tableInfo.table, tableInfo.key).then(setTableValid, () => setTableValid(false));
+    api.checkTable(tableInfo.table, tableInfo.key).then(setTableValid, () => setTableValid(false));
   }, [tableInfo]);
 
   useEffect(() => save(cartKey, cart), [cart, cartKey]);
@@ -46,7 +125,7 @@ export default function App() {
     setCart((c) => Object.fromEntries(Object.entries(c).filter(([id]) => items.has(id))));
   }, [categories, items]);
 
-  const canOrder = table !== null && tableValid === true;
+  const canOrder = tableValid === true;
   const count = Object.values(cart).reduce((s, l) => s + l.qty, 0);
   const total = Object.entries(cart).reduce((s, [id, l]) => s + (items.get(id)?.priceCents ?? 0) * l.qty, 0);
 
@@ -61,17 +140,13 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand">
-          <span className="brand-name">L'Évasion</span>
-          <span className="brand-sub">bar à chicha</span>
-        </div>
-        {table !== null && <span className={`table-chip ${tableValid === false ? 'bad' : ''}`}>Table {table}</span>}
+        <Brand />
+        <span className={`table-chip ${tableValid === false ? 'bad' : ''}`}>Table {table}</span>
       </header>
 
       {tableValid === false && (
         <p className="banner warn">Ce QR code n'est pas valide. Rescannez celui posé sur votre table ou appelez un serveur.</p>
       )}
-      {table === null && <p className="banner">Scannez le QR code de votre table pour commander depuis votre téléphone.</p>}
       {placed.length > 0 && view === 'menu' && (
         <button className="banner link" onClick={() => setView('orders')}>
           Suivre mes commandes ({placed.length}) →
@@ -90,7 +165,7 @@ export default function App() {
         />
       )}
 
-      {view === 'cart' && tableInfo && (
+      {view === 'cart' && (
         <CartView
           cart={cart}
           items={items}

@@ -17,6 +17,18 @@ Le client parcourt le menu, ajoute des articles (+/−, précisions par article,
 puis suit l'état de sa commande (*Reçue → En préparation → Servie*). Le panier survit à un rechargement.
 Sans QR code (`https://levasion-bar.com/`), le menu reste consultable mais la commande est désactivée.
 
+## Pages
+
+| Adresse | Page | Commande possible ? |
+|---|---|---|
+| `/` | Accueil : logo + présentation + bouton « Voir le menu » | — |
+| `/menu` | Menu à jour (prix, disponibilités), sans boutons + ni panier | Non |
+| `/t/<n>?k=<clé>` | Menu de la table (QR code) | Oui, si la clé est valide |
+
+Les commandes sont réservées aux personnes sur place (QR code) ; l'API refuse aussi toute commande sans clé valide.
+Le logo est `public/logo.svg` (provisoire, à remplacer) ; le contenu de l'ancienne page d'accueil
+s'intègre dans le composant `Home` de `src/App.tsx` (bloc `home-content`).
+
 ## Développement
 
 ```bash

@@ -29,7 +29,7 @@ input, textarea { font: inherit; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 18px 16px 10px;
 }
-.brand { display: flex; flex-direction: column; }
+.brand { display: flex; flex-direction: column; text-decoration: none; }
 .brand-name { font-family: Georgia, 'Times New Roman', serif; font-size: 28px; letter-spacing: .5px; color: var(--accent); }
 .brand-sub { font-size: 12px; text-transform: uppercase; letter-spacing: 3px; color: var(--muted); }
 .table-chip {
@@ -135,3 +135,14 @@ textarea { width: 100%; min-height: 70px; resize: vertical; margin-top: 6px; }
 .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
 
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- Accueil (/) ---- */
+.home {
+  max-width: 640px; margin: 0 auto; min-height: 100dvh;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 48px 16px calc(24px + env(safe-area-inset-bottom));
+}
+.home-logo { width: min(220px, 60vw); height: auto; margin-bottom: 20px; }
+.home-name { margin: 0; font-weight: normal; font-size: 40px; }
+.home-content { width: 100%; margin: 24px 0; }
+.home-cta { display: block; margin-top: auto; text-decoration: none; text-align: center; }
